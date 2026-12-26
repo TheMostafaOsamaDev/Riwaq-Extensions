@@ -64,13 +64,41 @@ function readCards(
     const card: NovelCard = {
       url,
       title,
-      coverUrl: pickImageSrc(container.querySelector("img") as HTMLImageElement | null, baseUrl),
+      coverUrl: cardCover(scope, container, href, baseUrl),
     };
     const rating = ratingOf(container);
     if (rating) card.badges = [`★ ${rating}`];
     cards.push({ ...card, ...extra?.(container) });
   }
   return cards;
+}
+
+/** A card's cover. Usually the image in the card's own row; the weekly
+ *  spotlight keeps the title in a block of its own, so there it is found by
+ *  the cover link that leads to the same novel. */
+function cardCover(scope: Element, container: Element, href: string, baseUrl: string): string | undefined {
+  const own = container.querySelector("img");
+  if (own) return thumbnailSrc(own, baseUrl);
+  const link = Array.from(scope.querySelectorAll("a[href]")).find(
+    (a) => a.getAttribute("href") === href && a.querySelector("img"),
+  );
+  return thumbnailSrc(link?.querySelector("img") ?? null, baseUrl);
+}
+
+/** The width a cover needs in a grid of cards on a sharp screen. */
+const CARD_COVER_PX = 180;
+
+/** The smallest version that is sharp enough on a card. `src` alone is often
+ *  the 150px-high one, which the app would show blurred. */
+function thumbnailSrc(img: Element | null, baseUrl: string): string | undefined {
+  const versions = (img?.getAttribute("srcset") ?? "")
+    .split(/,\s+/)
+    .map((v) => v.trim().match(/^(\S+)\s+(\d+)w$/))
+    .filter((m) => m !== null)
+    .map((m) => ({ url: m[1], width: Number(m[2]) }))
+    .sort((a, b) => a.width - b.width);
+  const fit = versions.find((v) => v.width >= CARD_COVER_PX);
+  return fit ? absoluteUrl(fit.url, baseUrl) : pickImageSrc(img as HTMLImageElement | null, baseUrl);
 }
 
 /** The rating the theme renders beside a card as `★ 8.5`, from whichever
@@ -247,11 +275,16 @@ export function parseNovelPage(
   host: SourceHost,
 ): SourceNovel {
   const page = doc.querySelector(".kol-series-editorial") ?? doc;
+  // The site moved the top of this page from `kol-series-editorial__*` to
+  // `kol-series-dossier__*` names in December 2026; either is read, as a
+  // cached page can still be the old one.
+  const part = (name: string, inside = "") =>
+    `.kol-series-dossier__${name}${inside}, .kol-series-editorial__${name}${inside}`;
 
   // Never a literal "Untitled": either a real title, or this function
   // refuses outright (see the guard below). A locale-frozen literal must
   // never get baked into the novel's persisted data.
-  const title = sanitizeText(page.querySelector("h1.kol-series-editorial__title, h1[itemprop='name']")?.textContent);
+  const title = sanitizeText(page.querySelector(`h1[itemprop='name'], ${part("title")}`)?.textContent);
 
   // A page that yields no title at all — a layout change, an anti-bot
   // interstitial or an error page served with HTTP 200, a redirect that
@@ -274,8 +307,10 @@ export function parseNovelPage(
   // author") when there is none — the theme currently prints no author at
   // all — so the host's own display-time fallback can localize it.
   const meta: SourceNovelMeta[] = [];
-  let author = "";
+  let author = sanitizeText(page.querySelector(part("byline", " a"))?.textContent);
   for (const row of Array.from(page.querySelectorAll(".kol-series-editorial__quick-facts > div, .kol-series-editorial__facts dl > div"))) {
+    // Reported as `status` below.
+    if (row.classList.contains("kol-series-dossier__ledger-status")) continue;
     const label = sanitizeText(row.querySelector("dt")?.textContent);
     const dd = row.querySelector("dd");
     if (!label || !dd) continue;
@@ -299,21 +334,21 @@ export function parseNovelPage(
     });
   }
 
-  const descEl = page.querySelector(".kol-series-editorial__prose[itemprop='description'], .kol-series-editorial__prose");
+  const descEl = page.querySelector(`[itemprop='description'], ${part("prose")}`);
   const index = parseChapterIndex(doc, baseUrl);
 
   return {
     title,
     author,
-    originalTitle: sanitizeText(page.querySelector(".kol-series-editorial__alt-title")?.textContent) || undefined,
+    originalTitle: sanitizeText(page.querySelector(part("alt-title"))?.textContent) || undefined,
     language: "ar",
     direction: "rtl",
-    coverUrl: pickImageSrc(page.querySelector(".kol-series-editorial__cover img") as HTMLImageElement | null, baseUrl),
+    coverUrl: pickImageSrc(page.querySelector(part("cover", " img")) as HTMLImageElement | null, baseUrl),
     description: descEl ? extractDescriptionText(descEl) || undefined : undefined,
-    tags: Array.from(page.querySelectorAll(".kol-series-editorial__genres a"))
+    tags: Array.from(page.querySelectorAll(part("genres", " a")))
       .map((a) => sanitizeText(a.textContent))
       .filter((s) => s.length > 0),
-    status: sanitizeText(page.querySelector(".kol-series-editorial__status")?.textContent) || undefined,
+    status: sanitizeText(page.querySelector(".kol-series-dossier__ledger-status dd, .kol-series-editorial__status")?.textContent) || undefined,
     meta,
     volumes: (index?.volumes ?? []).map<SourceVolume>((v, i) => ({
       id: i + 1,

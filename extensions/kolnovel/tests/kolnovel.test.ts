@@ -52,6 +52,8 @@ const searchPage2Html = fixture("search-page2.html");
 const homeHtml = fixture("home.html");
 const novelHtml = fixture("novel.html");
 const singleVolumeNovelHtml = fixture("novel-single-volume.html");
+const dossierHtml = fixture("novel-dossier.html");
+const weeklyHtml = fixture("home-weekly.html");
 const volumePages = [1, 2, 3].map((n) => fixture(`volume-page${n}.json`));
 const volumeInfoJson = fixture("volume-info.json");
 const badNonceBody = fixture("volume-bad-nonce.json");
@@ -211,6 +213,35 @@ describe("parseNovelPage", () => {
     );
     expect(n.title).toBe("رواية");
     expect(n.volumes).toEqual([]);
+  });
+});
+
+// Recorded 2026-12-26, after the site renamed the top of its novel page.
+describe("parseNovelPage, the page since December 2026", () => {
+  const novel = () =>
+    parseNovelPage(doc(dossierHtml), BASE, "https://kolnovel.com/series/damn-reincarnation/", createTestHost());
+
+  it("reads the cover, author, original title, status and genres", () => {
+    const n = novel();
+    expect(n.title).toBe("التناسخ اللعين");
+    expect(n.coverUrl).toBe("https://kolnovel.com/wp-content/uploads/2022/07/p_2440k872b1-1.png");
+    expect(n.author).toBe("Mogma");
+    expect(n.originalTitle).toBe("Damn Reincarnation");
+    expect(n.status).toBe("مستمرة");
+    expect(n.tags).toEqual(["أكشن", "شونين", "غموض", "مأساوي", "نفسي"]);
+    expect(n.description).toMatch(/^هامل محارب سافر/);
+    expect(n.meta).toContainEqual({ label: "الفصول", value: "606", url: undefined });
+    expect(n.meta?.some((m) => m.label === "الحالة")).toBe(false);
+    expect(n.volumes.length).toBeGreaterThan(0);
+  });
+});
+
+describe("the weekly block's covers", () => {
+  it("finds each novel's own cover, though its title is not beside it", () => {
+    const cards = parseHomeSections(doc(weeklyHtml), BASE, createTestHost()).flatMap((s) => s.cards);
+    expect(cards.length).toBeGreaterThan(4);
+    expect(cards.every((c) => c.coverUrl)).toBe(true);
+    expect(new Set(cards.map((c) => c.coverUrl)).size).toBe(cards.length);
   });
 });
 
