@@ -1,5 +1,6 @@
 // Fixtures in tests/fixtures were captured live from https://meshmanga.com on
-// 2026-11-05 with a browser UA and `Accept-Language: ar,en;q=0.8`:
+// 2026-11-05 with a browser UA and `Accept-Language: ar,en;q=0.8`. The API is
+// called on appswat.com since 2027-01; its answers have the same shape.
 //   releases.json     GET /v2/api/v2/series/releases/?page=1
 //   series-list.json  GET /v2/api/v2/series/?order_by=-followers_count&page=1
 //   series.json       GET /v2/api/v2/series/1528804/
@@ -19,7 +20,7 @@ const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), "utf8");
 const json = (name: string) => JSON.parse(read(name)) as any;
 
 const SITE = "https://meshmanga.com";
-const API = `${SITE}/v2/api/v2`;
+const API = "https://appswat.com/v2/api/v2";
 const SERIES = `${SITE}/series/1528804`;
 
 const releases = json("releases.json");

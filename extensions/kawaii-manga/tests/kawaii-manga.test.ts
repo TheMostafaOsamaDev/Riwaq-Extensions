@@ -8,6 +8,7 @@
 //   series.json  GET /own?action=series&slug=wanna-go-grocery-shopping-together
 //                (24 chapters inline, ids are opaque strings)
 //   pages.json   GET /own?action=pages&chapterId=mw3y2jnzmlc3w1 (24 signed URLs)
+//   pages-encrypted.json  the same action on 2027-01-01, chapterId=mqwnzfp1pwsqzw
 // Site pages: series /manga/<slug>, reader /reader/<slug>/<number>.
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -252,6 +253,12 @@ describe("kawaii-manga", () => {
     calls.length = 0;
     await expect(source.getChapterPages!(a)).rejects.toThrow("kawaii-manga: chapter is locked");
     expect(calls).toEqual([]);
+  });
+
+  it("an encrypted page list is reported as such, not as a chapter without pages", async () => {
+    const source = createSource(createTestHost({ responses: { ...responses, "action=pages": read("pages-encrypted.json") } }));
+    const [ch] = (await source.getNovel(SERIES)).volumes[0].chapters;
+    await expect(source.getChapterPages!(ch)).rejects.toThrow("kawaii-manga: the site now encrypts its page lists");
   });
 
   it("a decimal chapter number keeps its fraction", async () => {

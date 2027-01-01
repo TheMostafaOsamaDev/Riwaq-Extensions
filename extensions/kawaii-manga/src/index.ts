@@ -203,7 +203,14 @@ export default function createSource(host: SourceHost): Source {
     }
     if (!chapterId) throw new Error(`${ID}: ${chapter.url} is not in the series' chapter list`);
 
-    const data = await api<{ pages?: unknown }>(`${API_URL}/own?action=pages&chapterId=${encodeURIComponent(chapterId)}`);
+    const data = await api<{ pages?: unknown; box?: unknown }>(
+      `${API_URL}/own?action=pages&chapterId=${encodeURIComponent(chapterId)}`,
+    );
+    // Since 2027-01 the site sends its page lists encrypted (`{ box: { v, i, d } }`)
+    // for its own reader only. Not decrypted here; the error says why.
+    if (data.pages === undefined && data.box !== undefined) {
+      throw new Error(`${ID}: the site now encrypts its page lists, so ${chapter.url} can only be read on the website`);
+    }
     const urls = (Array.isArray(data.pages) ? data.pages : []).filter((p): p is string => typeof p === "string" && p !== "");
     if (urls.length === 0) throw new Error(`${ID}: ${chapter.url} lists no page images`);
     const pages: PageRef[] = urls.map((url) => ({ url, cacheKey: withoutQuery(url) }));

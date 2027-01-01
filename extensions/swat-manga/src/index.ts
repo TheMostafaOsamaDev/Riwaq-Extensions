@@ -1,6 +1,8 @@
 // Swat Manga (سوات مانجا) — meshmanga.com. A Next.js front end over a Django
-// REST-style JSON API on the same origin, under /v2/api/v2/. No cookies, no
-// special headers; images are served from the same origin without a Referer.
+// REST-style JSON API at https://appswat.com/v2/api/v2/, the origin the site's
+// own scripts call and the one its `next` links name. (The API also answered on
+// meshmanga.com until its firewall began refusing some of those paths, seen
+// 2027-01-01.) No cookies, no special headers; images need no Referer.
 //
 //   - Lists: `/series/releases/?page=n` (latest), `/series/?order_by=
 //     -followers_count&page=n` (popular), `/series/?search=q&page=n`. All are
@@ -30,7 +32,7 @@ import { createCheckedRequest, htmlToText, lockedError, mangaStrings, pagesAsLin
 
 const ID = "swat-manga";
 const BASE_URL = "https://meshmanga.com";
-const API_URL = `${BASE_URL}/v2/api/v2`;
+const API_URL = "https://appswat.com/v2/api/v2";
 
 interface ListPage<T> {
   next?: string | null;
