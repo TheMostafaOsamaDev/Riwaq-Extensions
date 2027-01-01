@@ -3,6 +3,8 @@
 //   list.html    GET /manga/                 (popular page 1; /manga/page/1/ 301s here)
 //   search.json  GET /wp-admin/admin-ajax.php?action=mangaverse_search&q=berserk
 //   series.html  GET /manga/berserk/         (390 chapters in the mdg-manga-chapters-json script)
+//   series-no-og-image.html GET /manga/nozomanu-fushi-no-boukensha/ (2027-01-01)
+//   series-no-chapters.html GET /manga/deaths-game/ (2027-01-01)
 //   chapter.html GET /manga/berserk/390/     (22 pages; each img's data-mds is base64 of a signed URL)
 // The cards sit inside Alpine `<template x-if>` blocks (grid and list views).
 import { describe, expect, it } from "vitest";
@@ -156,6 +158,24 @@ describe("manga-dar", () => {
     expect(novel.tags).toHaveLength([...new Set(series.match(/href="https:\/\/mangadar\.com\/genre\/[^"]+"/g))].length);
     expect(novel.description).toMatch(/^تغوص هذه السردية/);
     expect(novel.description).not.toMatch(/<|&\w+;|&#\d+;/);
+  });
+
+  it("opens a series that has no chapters yet, but refuses a page whose list is missing", async () => {
+    const url = `${SITE}/manga/deaths-game/`;
+    const html = readFileSync(join(FIXTURES_DIR, "series-no-chapters.html"), "utf8");
+    const open = (text: string) => createSource(createTestHost({ responses: { [url]: text } })).getNovel(url);
+    const novel = await open(html);
+    expect(novel.title).toBe("Death’s Game");
+    expect(novel.volumes[0].chapters).toEqual([]);
+    await expect(open("<h1>X</h1>")).rejects.toThrow("has no chapter list");
+  });
+
+  it("reads the cover off the page when it has no og:image", async () => {
+    const url = `${SITE}/manga/nozomanu-fushi-no-boukensha/`;
+    const html = readFileSync(join(FIXTURES_DIR, "series-no-og-image.html"), "utf8");
+    expect(html).not.toContain("og:image");
+    const novel = await createSource(createTestHost({ responses: { [url]: html } })).getNovel(url);
+    expect(novel.coverUrl).toBe(`${SITE}/wp-content/uploads/2026/12/14339-cover-599585e1.webp`);
   });
 
   it("an adult series is flagged nsfw from its +18 badge or age gate; others are not", async () => {

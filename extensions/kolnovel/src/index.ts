@@ -14,7 +14,7 @@
 //
 //   GET /wp-admin/admin-ajax.php?action=kol_series_volume_chapters
 //         &nonce=<page nonce>&series_id=<id>&volume=<name>&page=<n>
-//     → { success: true, data: { html, page, pages, total } }   (50 rows a page)
+//     → { success: true, data: { html, page, pages, total } }
 //
 // so `getNovel` returns volumes with empty `chapters[]` and `getVolumeChapters`
 // fills one on demand, cenele-style.

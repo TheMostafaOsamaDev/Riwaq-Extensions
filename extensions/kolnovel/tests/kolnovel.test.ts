@@ -37,20 +37,23 @@ const MANIFEST_ID = (
 
 const fixture = (name: string) => readFileSync(join(FIXTURES_DIR, name), "utf8");
 
-// Live captures of the "starless" theme, 2026-10-25, committed unedited:
+// Live captures, committed unedited. 2027-01-01, the redesigned pages:
 //   home.html                 GET /
-//   search.html               GET /?s=سيد            (21 matches: 20 here + a pager)
-//   search-page2.html         GET /page/2/?s=سيد     (the 21st, no pager)
-//   novel.html                GET /series/emperors-domination/   (15 volumes, 6,703 chapters)
+//   search.html               GET /?s=ال&post_type=series          (page 1 of 12)
+//   search-last-page.html     GET /page/12/?s=ال&post_type=series
+//   novel.html                GET /series/emperors-domination/     (6,684 chapters, no byline)
+//   novel-byline.html         GET /series/عبد-الظل/                (775 chapters)
+// 2026-10-25, whose chapter index and AJAX answers still have today's shape:
 //   novel-single-volume.html  GET /series/خالد-العوالم-التسعة/   (1 volume, 101 chapters)
 //   volume-page{1,2,3}.json   kol_series_volume_chapters for that one volume, pages 1-3
 //   volume-info.json          kol_series_volume_chapters, emperors-domination's "INFO" volume
 //   volume-bad-nonce.json     the same action with a wrong nonce → HTTP 403, body `-1`
 //   chapter-starless.html     a chapter page with unclosed <p> tags in its body
 const searchHtml = fixture("search.html");
-const searchPage2Html = fixture("search-page2.html");
+const searchLastPageHtml = fixture("search-last-page.html");
 const homeHtml = fixture("home.html");
 const novelHtml = fixture("novel.html");
+const bylineNovelHtml = fixture("novel-byline.html");
 const singleVolumeNovelHtml = fixture("novel-single-volume.html");
 const volumePages = [1, 2, 3].map((n) => fixture(`volume-page${n}.json`));
 const volumeInfoJson = fixture("volume-info.json");
@@ -71,27 +74,29 @@ const doc = (html: string) => new DOMParser().parseFromString(html, "text/html")
 const volumeDoc = (json: string) => doc((JSON.parse(json) as { data: { html: string } }).data.html);
 
 describe("parseSearchResults", () => {
-  const parse = (html: string, page = 1) => parseSearchResults(doc(html), BASE, "سيد", page);
+  const parse = (html: string, page = 1) => parseSearchResults(doc(html), BASE, "ال", page);
 
   it("reads every result card: url, title, cover, excerpt and genres", () => {
     const { cards } = parse(searchHtml);
     expect(cards).toHaveLength(20);
     expect(cards[0]).toMatchObject({
-      url: "https://kolnovel.com/series/%d8%b3%d9%8a%d8%af-%d8%a7%d9%84%d8%b8%d9%84%d8%a7%d9%84-%d8%a7%d9%84%d8%b5%d8%a7%d9%85%d8%aa%d8%a9/",
-      title: "سيد الظلال الصامتة",
-      coverUrl:
-        "https://kolnovel.com/wp-content/uploads/2026/07/7901f39a81210a9d7abb67d80cbccc69-192x300.png",
-      badges: ["اكشن مغامرات", "ايسيكاي", "غموض"],
+      url: "https://kolnovel.com/series/%d8%a7%d9%84%d9%85%d8%ad%d9%82%d9%82-%d9%85%d9%8a%d8%aa-%d8%a8%d8%a7%d9%84%d9%81%d8%b9%d9%84/",
+      title: "المحقق ميت بالفعل",
+      coverUrl: "https://kolnovel.com/wp-content/uploads/2026/12/IMG__-232x300.jpg",
+      badges: ["أكشن", "تحقيقات", "دراما", "رومانسية"],
     });
-    expect(cards[0].subtitle).toMatch(/^حين يشعر العالم بأنك لا تنتمي إليه/);
-    expect(cards.every((c) => /^https:\/\/kolnovel\.com\/series\/[^/]+\/$/.test(c.url) && c.title)).toBe(true);
+    expect(cards[0].subtitle).toMatch(/^رواية يابانية تدور حول/);
+    for (const c of cards) {
+      expect(c.url).toMatch(/^https:\/\/kolnovel\.com\/series\/[^/]+\/$/);
+      expect(c.title).not.toBe("");
+      expect(c.coverUrl).toMatch(/^https:\/\//);
+    }
   });
 
-  it("reports hasMore from the pager: true on page 1 of 2, false on the last page", () => {
+  it("reports hasMore from the pager: true on page 1 of 12, false on the last page", () => {
     expect(parse(searchHtml, 1).hasMore).toBe(true);
-    const last = parse(searchPage2Html, 2);
-    expect(last.cards).toHaveLength(1);
-    expect(last.cards[0].title).toBe("جوهرة&التغير&السماوية");
+    const last = parse(searchLastPageHtml, 12);
+    expect(last.cards).toHaveLength(18);
     expect(last.hasMore).toBe(false);
   });
 
@@ -100,23 +105,23 @@ describe("parseSearchResults", () => {
   });
 
   it("echoes query and page", () => {
-    const r = parse(searchPage2Html, 2);
-    expect(r.query).toBe("سيد");
-    expect(r.page).toBe(2);
+    const r = parse(searchLastPageHtml, 12);
+    expect(r.query).toBe("ال");
+    expect(r.page).toBe(12);
   });
 });
 
 describe("parseHomeSections", () => {
   const sections = () => parseHomeSections(doc(homeHtml), BASE, createTestHost());
 
-  it("reads every novel rail, in page order, keyed by the rail's own class", () => {
+  it("reads every novel rail, in page order, keyed by the rail's own name", () => {
     expect(sections().map((s) => [s.id, s.title, s.cards.length])).toEqual([
-      ["hero-grid", "الروايات الصاعدة", 5],
+      ["rising-novels", "الروايات الصاعدة", 5],
       ["rising-kings", "الرائج هذا الأسبوع", 6],
-      ["updates", "التحديثات", 10],
-      ["most-read", "ترتيب الروايات", 7],
-      ["newly-added", "روايات أضيفت حديثاً", 6],
-      ["completed", "روايات مكتملة", 6],
+      ["updates", "التحديثات", 8],
+      ["newly-added", "روايات أضيفت حديثاً", 3],
+      ["completed", "روايات مكتملة", 3],
+      ["novel-rankings", "أفضل 10 روايات", 10],
     ]);
   });
 
@@ -131,29 +136,32 @@ describe("parseHomeSections", () => {
     }
   });
 
-  it("reads the hero novel, whose title hook is an <h1> carrying the url in a data attribute", () => {
-    const hero = sections()[0].cards[0];
-    expect(hero.title).toBe("ملك سمات الفنون القتالية");
-    expect(hero.url).toBe(
-      "https://kolnovel.com/series/%d9%85%d9%84%d9%83-%d8%b3%d9%85%d8%a7%d8%aa-%d8%a7%d9%84%d9%81%d9%86%d9%88%d9%86-%d8%a7%d9%84%d9%82%d8%aa%d8%a7%d9%84%d9%8a%d8%a9/",
-    );
+  it("finds the weekly rail's covers, which sit beside the title rather than around it", () => {
+    const weekly = sections().find((s) => s.id === "rising-kings")!;
+    expect(weekly.cards[0].title).toBe("عبد الظل");
+    expect(weekly.cards[0].coverUrl).toMatch(/-183x300\.jpg$/);
+    expect(new Set(weekly.cards.map((c) => c.coverUrl)).size).toBe(weekly.cards.length);
+  });
+
+  it("never picks the 150px thumbnail the rails put in src when a larger size is listed", () => {
+    for (const c of sections().flatMap((s) => s.cards)) expect(c.coverUrl).not.toMatch(/x150\.\w+$/);
   });
 
   it("gives update rows their latest chapter as a subtitle and links the rail's 'view all'", () => {
     const updates = sections().find((s) => s.id === "updates")!;
-    expect(updates.cards.every((c) => (c.subtitle ?? "").length > 0)).toBe(true);
+    expect(updates.cards.every((c) => /^#\d+/.test(c.subtitle ?? ""))).toBe(true);
     expect(updates.viewMoreUrl).toBe("https://kolnovel.com/series/?order=update");
   });
 
   it("keeps a rail's id when an earlier rail is missing", () => {
     const d = doc(homeHtml);
-    d.querySelector("section.kol-home-hero-grid")!.remove();
+    d.querySelector("section.kol-rising")!.remove();
     expect(parseHomeSections(d, BASE, createTestHost()).map((s) => s.id)).toEqual([
       "rising-kings",
       "updates",
-      "most-read",
       "newly-added",
       "completed",
+      "novel-rankings",
     ]);
   });
 });
@@ -168,32 +176,45 @@ describe("parseNovelPage", () => {
     expect(n.status).toBe("مستمرة");
     expect(n.coverUrl).toBe("https://kolnovel.com/wp-content/uploads/2020/10/680bc144fea8822f.jpg");
     expect(n.tags).toEqual(["أكشن", "حريم", "ظواهر خارقة للطبيعة", "غموض", "فنون القتال", "مغامرة"]);
-    expect(n.meta).toContainEqual({ label: "صدر في", value: "2014", url: undefined });
-    expect(n.meta).toContainEqual({ label: "المترجمون", value: "Ghost.E، Scrub" });
+    expect(n.meta).toContainEqual({ label: "صدر في", value: "2014" });
+    expect(n.meta).toContainEqual({ label: "المترجمان", value: "Ghost.E، Scrub" });
+    expect(n.meta.map((m) => m.label)).not.toContain("الحالة");
     expect(n.language).toBe("ar");
     expect(n.direction).toBe("rtl");
+    expect(n.description).toMatch(/^لايوجد منقذ في هذا العالم/);
   });
 
-  it("leaves the author blank — the theme prints none — for the host to localize", () => {
+  it("reads the author from the byline, and leaves it blank when the page has none", () => {
+    const withByline = parseNovelPage(doc(bylineNovelHtml), BASE, NOVEL_URL, createTestHost());
+    expect(withByline.author).toBe("Guiltythree");
     expect(novel().author).toBe("");
-  });
-
-  it("reads the synopsis without the donation widget the theme appends to it", () => {
-    const d = novel().description ?? "";
-    expect(d).toMatch(/^لايوجد منقذ في هذا العالم/);
-    expect(d).not.toMatch(/شعلة|الداعمين/);
   });
 
   it("returns every volume oldest first, empty and lazy, keyed by the site's own volume name", () => {
     const { volumes } = novel();
-    expect(volumes).toHaveLength(15);
     expect(volumes.map((v) => v.id)).toEqual(Array.from({ length: 15 }, (_, i) => i + 1));
-    expect(volumes[0]).toEqual({ id: 1, title: "INFO", chapters: [], chapterCount: 2, key: "INFO" });
+    // Counts of one and two are words: "فصلان" and "فصل واحد".
+    expect(volumes.slice(0, 2)).toEqual([
+      { id: 1, title: "فصول خاصة", chapters: [], chapterCount: 2, key: "__kol_specials__" },
+      { id: 2, title: "INFO", chapters: [], chapterCount: 1, key: "INFO" },
+    ]);
     // The site's no-volume bucket: an empty key is real, not missing.
-    expect(volumes[14]).toEqual({ id: 15, title: "الفصول", chapters: [], chapterCount: 2756, key: "" });
-    // Counts are printed with the Arabic thousands separator ("2٬756") and
-    // must add up to the page's own total.
-    expect(volumes.reduce((n, v) => n + (v.chapterCount ?? 0), 0)).toBe(6703);
+    expect(volumes[14]).toEqual({ id: 15, title: "الفصول", chapters: [], chapterCount: 2738, key: "" });
+  });
+
+  it("drops the 'all chapters' volume, which would list every chapter twice", () => {
+    const { volumes } = novel();
+    expect(volumes.map((v) => v.key)).not.toContain("__kol_all__");
+    // What is left adds up to the page's own total.
+    expect(volumes.reduce((n, v) => n + (v.chapterCount ?? 0), 0)).toBe(6684);
+
+    // SYNTHETIC: alone on a page, it is the only way to the chapters.
+    const only = doc(novelHtml);
+    for (const v of only.querySelectorAll("[data-kol-chapter-volume]")) {
+      if (v.getAttribute("data-kol-chapter-volume") !== "__kol_all__") v.remove();
+    }
+    const kept = parseNovelPage(only, BASE, NOVEL_URL, createTestHost()).volumes;
+    expect(kept.map((v) => [v.key, v.chapterCount])).toEqual([["__kol_all__", 6684]]);
   });
 
   it("refuses a page with no title instead of returning a hollow SourceNovel", () => {
@@ -204,7 +225,7 @@ describe("parseNovelPage", () => {
 
   it("does NOT refuse a real novel page that has no chapter index yet", () => {
     const n = parseNovelPage(
-      doc(`<article class="kol-series-editorial"><h1 class="kol-series-editorial__title">رواية</h1></article>`),
+      doc(`<article class="kol-series-editorial"><h1 class="kol-series-dossier__title">رواية</h1></article>`),
       BASE,
       NOVEL_URL,
       createTestHost(),
@@ -416,7 +437,7 @@ describe("createSource (end-to-end via createTestHost)", () => {
   it("search() requests /?s= for page 1 and /page/N/?s= after it", async () => {
     const calls: Call[] = [];
     const source = createSource(
-      createTestHost({ responses: { [page1Url]: searchHtml, [page2Url]: searchPage2Html }, calls }),
+      createTestHost({ responses: { [page1Url]: searchHtml, [page2Url]: searchLastPageHtml }, calls }),
     );
 
     const first = await source.search("سيد");
@@ -427,7 +448,7 @@ describe("createSource (end-to-end via createTestHost)", () => {
       ["GET", page2Url],
     ]);
     expect([first.page, first.cards.length, first.hasMore]).toEqual([1, 20, true]);
-    expect([second.page, second.cards.length, second.hasMore]).toEqual([2, 1, false]);
+    expect([second.page, second.cards.length, second.hasMore]).toEqual([2, 18, false]);
   });
 
   it("search() returns a hollow result without fetching anything when the query is empty", async () => {
@@ -500,21 +521,21 @@ describe("createSource (end-to-end via createTestHost)", () => {
           [NOVEL_URL]: novelHtml,
           "&volume=INFO&page=1": volumeInfoJson,
           // SYNTHETIC pairing: the INFO volume's captured rows served as the
-          // second-oldest volume's, to check the id offset without a
-          // fixture for every volume.
-          [`&volume=${encodeURIComponent("فصل خاص: صور الشخصيات").replace(/%20/g, "+")}&page=1`]: volumeInfoJson,
+          // oldest volume's, to check the id offset without a fixture for
+          // every volume.
+          "&volume=__kol_specials__&page=1": volumeInfoJson,
         },
       }),
     );
     const { volumes } = await source.getNovel(NOVEL_URL);
 
-    const info = await source.getVolumeChapters!(NOVEL_URL, { ...volumes[0], id: 99 });
+    const oldest = await source.getVolumeChapters!(NOVEL_URL, volumes[0]);
+    expect(oldest.map((c) => c.id)).toEqual([1, 2]);
+    const info = await source.getVolumeChapters!(NOVEL_URL, { ...volumes[1], id: 99 });
     expect(info.map((c) => [c.id, c.title])).toEqual([
-      [1, "مستويات التدريب"],
-      [2, "بنيات التدريب"],
+      [3, "مستويات التدريب"],
+      [4, "بنيات التدريب"],
     ]);
-    const second = await source.getVolumeChapters!(NOVEL_URL, volumes[1]);
-    expect(second.map((c) => c.id)).toEqual([3, 4]);
   });
 
   it("reloads the novel page for a fresh nonce once when the endpoint refuses the cached one", async () => {

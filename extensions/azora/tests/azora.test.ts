@@ -7,6 +7,8 @@
 //   chapters.json      GET /api/chapters?postId=2823 (chapters 20-25 are paid)
 //   chapter.json       GET /api/chapter?chapterId=143479 (free, 12 images)
 //   chapter-locked.json GET /api/chapter?chapterId=143476 (paid: 200 with images: [])
+//   chapter-page.html  GET https://azorafly.com/series/the-scorched-desert's-sand-mage/chapter-1
+//                      (2027-01-01, signed out, when /api/chapter began answering 401)
 // Novels are marked `seriesType: "NOVEL"` today; no post carries `isNovel`
 // (the older flag), so that case is covered by a patched copy of a fixture.
 import { describe, expect, it } from "vitest";
@@ -219,6 +221,26 @@ describe("azora", () => {
     expect(again.pages).toEqual(pages);
     const lines = await source.getChapterContent(chapter);
     expect(lines).toEqual(pages.map((p) => ({ type: "image", content: p.url })));
+  });
+
+  it("reads the public chapter page when the API wants a sign-in, but never a mere preview", async () => {
+    const url = `${SITE}/series/the-scorched-desert's-sand-mage/chapter-1`;
+    const chapter = { id: 107453, title: "1", url, lines: [] };
+    const html = read("chapter-page.html");
+    const withPage = (text: string) =>
+      createSource(createTestHost({ responses: { "/api/chapter?": "{}", [url]: text }, status: { "/api/chapter?": 401 } }));
+
+    const { pages } = await withPage(html).getChapterPages!(chapter);
+    expect(pages).toHaveLength(20); // "20 preview pages available in the reader."
+    expect(pages[0]).toMatchObject({ width: 800, height: 10000 });
+    expect(pages.map((p) => p.url.match(/page-(\d+)/)?.[1])).toEqual(
+      Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(4, "0")),
+    );
+
+    // SYNTHETIC: the page's own flag for "the rest needs an account".
+    const preview = html.replace("requiresProtectedFetch:!1", "requiresProtectedFetch:!0");
+    expect(preview).not.toBe(html);
+    await expect(withPage(preview).getChapterPages!(chapter)).rejects.toThrow("needs an account on the website");
   });
 
   it("an unlocked chapter with no images is an error", async () => {

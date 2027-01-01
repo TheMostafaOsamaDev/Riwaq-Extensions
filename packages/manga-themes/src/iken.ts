@@ -11,13 +11,16 @@
 //     are returned oldest first.
 //   - Pages are `GET <api>/api/chapter?chapterId=<id>` -> `images`. A paid
 //     chapter answers 200 with `images: []`, so locked chapters are never
-//     requested.
+//     requested. A site can close this endpoint to signed-out clients (401);
+//     the public chapter page then still lists the images, as
+//     `img[data-reader-page-image]`, and is read instead.
 //   - Cards, series and chapters carry site URLs
 //     (`<baseUrl>/series/<slug>[/<chapter-slug>]`); the API stays internal.
 import {
   sanitizeText,
   type NovelCard,
   type PageRef,
+  parseHtml,
   type Source,
   type SourceChapter,
   type SourceHost,
@@ -108,10 +111,35 @@ export function createIkenSource(host: SourceHost, config: IkenConfig): Source {
     (term === undefined ? "" : `&searchTerm=${encodeURIComponent(term)}`) +
     `&orderBy=${orderBy}`;
 
+  /** The images the public chapter page shows a signed-out visitor. */
+  async function imagesFromPage(chapter: SourceChapter): Promise<IkenImage[]> {
+    const html = (await request(chapter.url)).text;
+    // The page's own flag for "these are only a preview, the rest needs an
+    // account". A cut-off chapter must not pass for a whole one.
+    if (/requiresProtectedFetch:(?:!0|true)/.test(html)) {
+      throw new Error(`${id}: ${chapter.url} needs an account on the website`);
+    }
+    return [...parseHtml(html).querySelectorAll("img[data-reader-page-image]")].map((img) => ({
+      url: img.getAttribute("src") ?? "",
+      width: Number(img.getAttribute("width")) || undefined,
+      height: Number(img.getAttribute("height")) || undefined,
+      order: Number(img.getAttribute("data-reader-index")),
+    }));
+  }
+
+  async function chapterImages(chapter: SourceChapter): Promise<IkenImage[]> {
+    try {
+      const data = await api<{ chapter?: { images?: IkenImage[] } }>(`/api/chapter?chapterId=${chapter.id}`);
+      return data.chapter?.images ?? [];
+    } catch (err) {
+      if (!(err instanceof Error) || !/ HTTP 401$/.test(err.message)) throw err;
+      return imagesFromPage(chapter);
+    }
+  }
+
   async function getChapterPages(chapter: SourceChapter) {
     if (chapter.lock) throw lockedError(id, chapter);
-    const data = await api<{ chapter?: { images?: IkenImage[] } }>(`/api/chapter?chapterId=${chapter.id}`);
-    const images = (data.chapter?.images ?? [])
+    const images = (await chapterImages(chapter))
       .filter((i) => typeof i.url === "string" && i.url.trim() !== "")
       .map((image, index) => ({ image, index }))
       .sort((a, b) => (a.image.order ?? a.index) - (b.image.order ?? b.index) || a.index - b.index);

@@ -95,7 +95,11 @@ export default function createSource(host: SourceHost): Source {
 
   function chapterRows(html: string, url: string): ChapterRow[] {
     const m = /<script[^>]*id="mdg-manga-chapters-json"[^>]*>([\s\S]*?)<\/script>/.exec(html);
-    if (!m) throw new Error(`${ID}: ${url} has no chapter list`);
+    if (!m) {
+      // A series announced before its first release has no list, and says so.
+      if (html.includes("لا توجد فصول بعد")) return [];
+      throw new Error(`${ID}: ${url} has no chapter list`);
+    }
     const rows = parseJson<{ rows?: ChapterRow[] }>(m[1], `${url} chapter list`).rows;
     if (!Array.isArray(rows)) throw new Error(`${ID}: ${url} has no chapter list`);
     return rows;
@@ -224,7 +228,13 @@ export default function createSource(host: SourceHost): Source {
         /\+\s*18/.test(labelled("التقييم العمري")?.textContent ?? "") ||
         doc.querySelector('[x-data="mdgAgeGate"]') !== null;
       const author = sanitizeText(doc.querySelector('a[href*="/people/author/"]')?.textContent);
-      const cover = doc.querySelector('meta[property="og:image"]')?.getAttribute("content");
+      // Some series pages carry no og:image; the cover on the page itself is
+      // the image whose alt text is the title.
+      const cover =
+        doc.querySelector('meta[property="og:image"]')?.getAttribute("content") ||
+        [...doc.querySelectorAll("img[alt][src]")]
+          .find((img) => sanitizeText(img.getAttribute("alt")) === title)
+          ?.getAttribute("src");
       const description = htmlToText(doc.querySelector('[x-ref="synContent"]')?.innerHTML);
       return {
         title,
