@@ -11,6 +11,7 @@
     "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "probe": "vitest run --config scripts/probe.config.ts",
+    "health": "tsx --tsconfig tsconfig.base.json scripts/health.ts",
     "dev-repo": "tsx scripts/dev-repo.ts",
     "new-extension": "tsx scripts/new-extension.ts"
   },

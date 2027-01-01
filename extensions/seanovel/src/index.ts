@@ -131,8 +131,17 @@ export default function createSource(host: SourceHost): Source {
       if (!Array.isArray(rows)) {
         throw new Error("seanovel: /api/novels did not return a list of novels.");
       }
+      // The site answered `[]` while its own pages were empty too (2027-01-01).
+      // Said out loud, or the home page and every search are just blank.
+      if (rows.length === 0) {
+        throw new Error("seanovel: the site lists no novels right now (/api/novels is empty).");
+      }
       return rows as CatalogueRow[];
     })();
+    // A failed catalogue is not remembered: the next call asks again.
+    cataloguePromise.catch(() => {
+      cataloguePromise = null;
+    });
     return cataloguePromise;
   }
 

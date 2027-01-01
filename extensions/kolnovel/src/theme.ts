@@ -1,16 +1,18 @@
 // KolNovel page parsers — DOM→data for the site's "starless" WordPress theme
-// (kolnovel.com moved to it in October 2026; every home, search and novel
-// selector of the previous theme vanished at once). `parseChapterContent`
+// (kolnovel.com moved to it in October 2026, and redesigned its home, search
+// and novel pages again by January 2027). `parseChapterContent`
 // handles chapter bodies, which kept their `#kol_content.epcontent` container
 // across the switch; the PDF path — token fetch, download,
 // host.pdf.extractChapter — is owned by index.ts, this module only ever sees
 // HTML.
 //
 // Every novel card on the theme, on every page, carries the same hook: an
-// element marked `data-kol-series-title-source` whose text is the title and
-// whose `href` (or, on the homepage hero's <h1>, `data-kol-series-title-url`)
-// is the series URL. Cards are read through that one hook rather than through
-// each rail's own layout classes, of which the homepage alone has six.
+// element marked `data-kol-series-title-source` whose text is the title. The
+// series URL is its `href`, its `data-kol-series-title-url`, or the `href` of
+// the link around it. Covers have a hook of their own: a link to the series
+// marked `data-kol-series-cover-link`. Cards are read through those hooks
+// rather than through each rail's own layout classes, which the site has
+// already renamed once; the hooks survived.
 
 import {
   absoluteUrl,
@@ -30,6 +32,7 @@ import { strings } from "./strings";
 // ── cards ───────────────────────────────────────────────────────────────────
 
 const TITLE_SOURCE = "[data-kol-series-title-source]";
+const COVER_LINK = "[data-kol-series-cover-link]";
 
 /** A series index URL, `/series/<slug>/` — not the bare `/series/` listing
  *  and not a chapter permalink. Only these become cards: a card click opens
@@ -39,7 +42,26 @@ function isSeriesUrl(href: string): boolean {
 }
 
 function titleSourceUrl(el: Element): string {
-  return el.getAttribute("href") || el.getAttribute("data-kol-series-title-url") || "";
+  return (
+    el.getAttribute("href") ||
+    el.getAttribute("data-kol-series-title-url") ||
+    el.closest("a[href]")?.getAttribute("href") ||
+    ""
+  );
+}
+
+/** A card's cover: the image in its own container, else the one in the cover
+ *  link to the same series. A rail need not wrap a card in an `article` or
+ *  `li` (the weekly one puts title and cover in sibling `div`s), and the link
+ *  identifies the series whatever surrounds it. */
+function coverOf(scope: Element, container: Element, href: string): Element | null {
+  const own = container.querySelector("img");
+  if (own) return own;
+  for (const link of Array.from(scope.querySelectorAll(COVER_LINK))) {
+    const img = link.getAttribute("href") === href ? link.querySelector("img") : null;
+    if (img) return img;
+  }
+  return null;
 }
 
 /** One card per title hook under `scope`, in document order, de-duplicated by
@@ -64,7 +86,7 @@ function readCards(
     const card: NovelCard = {
       url,
       title,
-      coverUrl: pickImageSrc(container.querySelector("img") as HTMLImageElement | null, baseUrl),
+      coverUrl: pickCardCover(coverOf(scope, container, href), baseUrl),
     };
     const rating = ratingOf(container);
     if (rating) card.badges = [`★ ${rating}`];
@@ -73,7 +95,7 @@ function readCards(
   return cards;
 }
 
-/** The rating the theme renders beside a card as `★ 8.5`, from whichever
+/** The rating the theme renders beside a card (`8.5`, or `8.5/10`), from whichever
  *  element carries a `rating` class (each rail names its own). */
 function ratingOf(container: Element): string | undefined {
   const el = container.querySelector("[class*='rating']");
@@ -84,26 +106,25 @@ function ratingOf(container: Element): string | undefined {
 // ── home-page parsing ───────────────────────────────────────────────────────
 
 export function parseHomeSections(doc: Document, baseUrl: string, host: SourceHost): SourceSection[] {
-  // Rails in document order: the hero grid (featured novel + "rising" list)
-  // and every `section.kol-home-section` — weekly trending, updates, rankings,
-  // newly added, completed. The community blocks (stats, donors, translator
-  // leaderboards) are separate `section`s without that class and carry no
-  // novel cards.
+  // Every `section` that directly holds novel cards, in document order. The
+  // community blocks (donors, translator leaderboards) are sections too, but
+  // carry no series title hook, so they yield no cards and drop out.
   const sections: SourceSection[] = [];
   const usedIds = new Set<string>();
-  for (const el of Array.from(doc.querySelectorAll("section.kol-home-hero-grid, section.kol-home-section"))) {
+  for (const el of Array.from(doc.querySelectorAll("section"))) {
+    // A section around other sections must not repeat their cards.
+    if (el.querySelector(TITLE_SOURCE)?.closest("section") !== el) continue;
     const cards = readCards(el, baseUrl, (container) => {
       // Update rows list their latest chapters; the newest is the subtitle.
-      const latest = sanitizeText(container.querySelector(".kol-home-chapter-links a")?.textContent);
+      const latest = sanitizeText(container.querySelector(".kol-ledger__chapter-num")?.textContent);
       return latest ? { subtitle: latest } : {};
     });
     if (cards.length === 0) continue;
-    const viewMore = el.querySelector("a.kol-home-section-link, header a.kol-ui-button") as HTMLAnchorElement | null;
-    const viewMoreHref = viewMore?.getAttribute("href") || "";
+    const viewMoreHref = el.querySelector("a.kol-home-show-all-link")?.getAttribute("href") || "";
     sections.push({
       id: uniqueSectionId(sectionIdFor(el), usedIds),
       title:
-        sanitizeText(el.querySelector("h2")?.textContent) ||
+        sanitizeText(el.querySelector("h1, h2")?.textContent) ||
         sanitizeText(el.getAttribute("aria-label")) ||
         strings(host.locale)("trendingFallback"),
       cards,
@@ -133,15 +154,20 @@ function slugify(text: string): string {
  *  cache keyed on it is silently wrong. extensions/cenele abandoned exactly
  *  this scheme for exactly this reason.
  *
- *  Each rail carries a modifier class naming it — `kol-home-updates`,
- *  `kol-home-completed`, `kol-home-hero-grid` — so that is the key, minus
- *  the prefix. A rail without one falls back to a slug of its heading. */
+ *  A rail names itself in one of three places, tried in this order: a
+ *  modifier class (`kol-home-updates`), a `data-home-section` attribute
+ *  (`rising-novels`), or the id of its heading
+ *  (`kol-home-sidebar-newly_added`). A rail with none of them falls back to
+ *  a slug of its heading. */
 function sectionIdFor(el: Element): string {
   for (const cls of Array.from(el.classList)) {
     const m = cls.match(/^kol-home-([a-z0-9-]+)$/);
     if (m && m[1] !== "section") return m[1];
   }
-  return slugify(sanitizeText(el.querySelector("h2")?.textContent)) || "section";
+  const named =
+    el.getAttribute("data-home-section") ||
+    (el.getAttribute("aria-labelledby") ?? "").match(/^kol-home-sidebar-(.+)$/)?.[1];
+  return slugify(named || sanitizeText(el.querySelector("h1, h2")?.textContent)) || "section";
 }
 
 /** Two sections could in principle derive the same key. Ids must stay
@@ -168,12 +194,11 @@ export function parseSearchResults(
   page: number,
 ): SourceSearchResult {
   const cards: NovelCard[] = [];
-  for (const item of Array.from(doc.querySelectorAll("article.kol-search__item"))) {
+  for (const item of Array.from(doc.querySelectorAll(".kol-search article"))) {
     const [card] = readCards(item, baseUrl, (container) => {
-      const excerpt = sanitizeText(container.querySelector(".kol-search__excerpt")?.textContent);
-      const genres = sanitizeText(container.querySelector(".kol-search__genres")?.textContent)
-        .split("·")
-        .map((g) => g.trim())
+      const excerpt = sanitizeText(container.querySelector(".kol-series-archive__excerpt")?.textContent);
+      const genres = Array.from(container.querySelectorAll(".kol-series-archive__genres bdi"))
+        .map((g) => sanitizeText(g.textContent))
         .filter((g) => g.length > 0);
       return {
         subtitle: excerpt || undefined,
@@ -183,17 +208,7 @@ export function parseSearchResults(
     if (card) cards.push(card);
   }
 
-  // WordPress's pager: a `.next.page-numbers` link, or a numbered link past
-  // the current page — accept either signal.
-  let hasMore = false;
-  for (const pl of Array.from(doc.querySelectorAll("a.page-numbers"))) {
-    const n = parseInt(sanitizeText(pl.textContent), 10);
-    if (pl.classList.contains("next") || (!Number.isNaN(n) && n > page)) {
-      hasMore = true;
-      break;
-    }
-  }
-
+  const hasMore = doc.querySelector(".kol-search a[rel='next']") !== null;
   return { cards, hasMore, query, page };
 }
 
@@ -211,18 +226,24 @@ export interface ChapterIndex {
   volumes: { key: string; title: string; count: number }[];
 }
 
+/** The page's "كل الفصول" entry: every chapter of every other volume over
+ *  again. Kept only if a page lists nothing else. */
+const ALL_CHAPTERS_KEY = "__kol_all__";
+
 export function parseChapterIndex(doc: Document, baseUrl: string): ChapterIndex | null {
   const root = doc.querySelector("[data-kol-chapter-index]");
   if (!root) return null;
   const seriesId = root.getAttribute("data-kol-series-id") || "";
   const nonce = root.getAttribute("data-kol-volume-nonce") || "";
   if (!seriesId || !nonce) return null;
-  const volumes = Array.from(root.querySelectorAll("[data-kol-chapter-volume]")).map((v) => ({
+  const listed = Array.from(root.querySelectorAll("[data-kol-chapter-volume]")).map((v) => ({
     // The empty string is a real key: it names the "no volume" bucket.
     key: v.getAttribute("data-kol-chapter-volume") ?? "",
     title: sanitizeText(v.querySelector(".kol-series-editorial__volume-title")?.textContent),
     count: parseCount(v.querySelector(".kol-series-editorial__volume-count")?.textContent),
   }));
+  const real = listed.filter((v) => v.key !== ALL_CHAPTERS_KEY);
+  const volumes = real.length > 0 ? real : listed;
   return {
     seriesId,
     nonce,
@@ -232,12 +253,15 @@ export function parseChapterIndex(doc: Document, baseUrl: string): ChapterIndex 
 }
 
 /** "2٬756 فصل" → 2756. The theme prints counts with the Arabic thousands
- *  separator, and may print Arabic-Indic digits. */
+ *  separator, and may print Arabic-Indic digits. One and two are words with no
+ *  digit in them: "فصل واحد" and "فصلان". */
 function parseCount(text: string | null | undefined): number {
   const digits = (text ?? "")
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/\D/g, "");
-  return digits ? parseInt(digits, 10) : 0;
+  if (digits) return parseInt(digits, 10);
+  if (/واحد/.test(text ?? "")) return 1;
+  return /فصل(?:ان|ين)/.test(text ?? "") ? 2 : 0;
 }
 
 export function parseNovelPage(
@@ -251,7 +275,7 @@ export function parseNovelPage(
   // Never a literal "Untitled": either a real title, or this function
   // refuses outright (see the guard below). A locale-frozen literal must
   // never get baked into the novel's persisted data.
-  const title = sanitizeText(page.querySelector("h1.kol-series-editorial__title, h1[itemprop='name']")?.textContent);
+  const title = sanitizeText(page.querySelector("h1.kol-series-dossier__title, h1[itemprop='name']")?.textContent);
 
   // A page that yields no title at all — a layout change, an anti-bot
   // interstitial or an error page served with HTTP 200, a redirect that
@@ -262,36 +286,29 @@ export function parseNovelPage(
   // is a thing this site can legitimately serve.
   if (!title) {
     throw new Error(
-      `kolnovel: couldn't find a novel title on ${pageUrl} (h1.kol-series-editorial__title is ` +
+      `kolnovel: couldn't find a novel title on ${pageUrl} (h1.kol-series-dossier__title is ` +
         "missing or empty) — the layout may have changed, or this page was blocked/errored " +
         "despite an HTTP 200.",
     );
   }
 
-  // Definition-list rows: the quick facts under the title (chapters, year,
-  // language, views) and the facts panel (type). Each becomes a meta row; a
-  // row labelled as the writer also becomes the author. Empty (not "Unknown
-  // author") when there is none — the theme currently prints no author at
-  // all — so the host's own display-time fallback can localize it.
+  // Definition-list rows under the cover: chapters, views, library count,
+  // year. The status row is the novel's `status`, and a "—" means no value.
   const meta: SourceNovelMeta[] = [];
-  let author = "";
-  for (const row of Array.from(page.querySelectorAll(".kol-series-editorial__quick-facts > div, .kol-series-editorial__facts dl > div"))) {
+  for (const row of Array.from(page.querySelectorAll(".kol-series-editorial__quick-facts > div"))) {
+    if (row.classList.contains("kol-series-dossier__ledger-status")) continue;
     const label = sanitizeText(row.querySelector("dt")?.textContent);
-    const dd = row.querySelector("dd");
-    if (!label || !dd) continue;
-    const links = Array.from(dd.querySelectorAll("a"));
-    const value = links.length > 0 ? links.map((a) => sanitizeText(a.textContent)).join("، ") : sanitizeText(dd.textContent);
-    if (!value) continue;
-    meta.push({
-      label,
-      value,
-      url: links.length === 1 ? absoluteUrl(links[0].getAttribute("href") || "", baseUrl) : undefined,
-    });
-    if (/كاتب|مؤلف|writer|author/i.test(label) && !author) author = value;
+    const value = sanitizeText(row.querySelector("dd")?.textContent);
+    if (label && value && value !== "—") meta.push({ label, value });
   }
-  const translators = Array.from(page.querySelectorAll(".kol-series-translators__label strong"))
-    .map((s) => sanitizeText(s.textContent))
-    .filter((s) => s.length > 0);
+  const texts = (selector: string) => [
+    ...new Set(
+      Array.from(page.querySelectorAll(selector))
+        .map((el) => sanitizeText(el.textContent))
+        .filter((s) => s.length > 0),
+    ),
+  ];
+  const translators = texts(".kol-series-translators__item");
   if (translators.length > 0) {
     meta.push({
       label: sanitizeText(page.querySelector(".kol-series-translators__name")?.textContent) || "المترجمون",
@@ -299,21 +316,21 @@ export function parseNovelPage(
     });
   }
 
-  const descEl = page.querySelector(".kol-series-editorial__prose[itemprop='description'], .kol-series-editorial__prose");
+  const descEl = page.querySelector(".kol-series-dossier__prose, [itemprop='description']");
   const index = parseChapterIndex(doc, baseUrl);
 
   return {
     title,
-    author,
-    originalTitle: sanitizeText(page.querySelector(".kol-series-editorial__alt-title")?.textContent) || undefined,
+    // Empty (not "Unknown author") when the page prints no byline, so the
+    // host's own display-time fallback can localize it.
+    author: texts(".kol-series-dossier__byline a").join("، "),
+    originalTitle: sanitizeText(page.querySelector(".kol-series-dossier__alt-title")?.textContent) || undefined,
     language: "ar",
     direction: "rtl",
-    coverUrl: pickImageSrc(page.querySelector(".kol-series-editorial__cover img") as HTMLImageElement | null, baseUrl),
+    coverUrl: pickImageSrc(page.querySelector(".kol-series-dossier__cover img"), baseUrl),
     description: descEl ? extractDescriptionText(descEl) || undefined : undefined,
-    tags: Array.from(page.querySelectorAll(".kol-series-editorial__genres a"))
-      .map((a) => sanitizeText(a.textContent))
-      .filter((s) => s.length > 0),
-    status: sanitizeText(page.querySelector(".kol-series-editorial__status")?.textContent) || undefined,
+    tags: texts(".kol-series-dossier__genres a"),
+    status: sanitizeText(page.querySelector(".kol-series-dossier__ledger-status dd")?.textContent) || undefined,
     meta,
     volumes: (index?.volumes ?? []).map<SourceVolume>((v, i) => ({
       id: i + 1,
@@ -380,7 +397,21 @@ function sanitizeChapterTitle(raw: string, fallbackId: number, host: SourceHost)
   );
 }
 
-function pickImageSrc(img: HTMLImageElement | null, baseUrl: string): string | undefined {
+/** Narrowest cover a library card still draws sharply. */
+const CARD_COVER_WIDTH = 180;
+
+/** A card's cover from its `srcset`: the smallest size at least
+ *  CARD_COVER_WIDTH wide, else the largest there is. Several rails put a 90px
+ *  thumbnail in `src`, which is a blur at card size. */
+function pickCardCover(img: Element | null, baseUrl: string): string | undefined {
+  const sizes = Array.from((img?.getAttribute("srcset") ?? "").matchAll(/(\S+)\s+(\d+)w/g))
+    .map((m) => ({ url: m[1], width: Number(m[2]) }))
+    .sort((a, b) => a.width - b.width);
+  const best = sizes.find((s) => s.width >= CARD_COVER_WIDTH) ?? sizes[sizes.length - 1];
+  return best ? absoluteUrl(best.url, baseUrl) : pickImageSrc(img, baseUrl);
+}
+
+function pickImageSrc(img: Element | null, baseUrl: string): string | undefined {
   if (!img) return undefined;
   const src =
     img.getAttribute("src") ||

@@ -601,6 +601,16 @@ describe("malformed API responses", () => {
     );
   });
 
+  it("says so when the site lists no novels, and asks again on the next call", async () => {
+    // The live answer on 2027-01-01 was a bare `[]`.
+    const responses = { "/api/novels": "[]" };
+    const source = createSource(createTestHost({ responses }));
+    await expect(source.getHomeSections()).rejects.toThrow("seanovel: the site lists no novels right now");
+    await expect(source.search("x")).rejects.toThrow("seanovel: the site lists no novels right now");
+    responses["/api/novels"] = JSON.stringify([{ slug: "x", title_ar: "رواية" }]);
+    expect((await source.search("x")).cards).toHaveLength(1);
+  });
+
   it("reports a branded error when /api/novel/<slug> parses as JSON `null` instead of a novel object", async () => {
     // Regression test for finding F1: a response that parses successfully
     // (so the JSON.parse guard above doesn't fire) as `null` would

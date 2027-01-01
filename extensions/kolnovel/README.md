@@ -20,7 +20,8 @@ wholesale — every home, search and novel-page selector changed at once, and
 chapter lists stopped being part of the novel page — so v1.0.x returns
 nothing from this site. URLs did not change: novels are still
 `/series/<slug>/` and chapters `/<slug>-<post id>/`, so books already in a
-library keep resolving. `src/theme.ts` holds the DOM→data parsing (private
+library keep resolving. By January 2027 the same theme had redesigned its
+home, search and novel pages again (v1.1.3). `src/theme.ts` holds the DOM→data parsing (private
 to this extension); `src/index.ts` wires it to `host` and owns the two
 things the pages don't hand over in HTML: chapter lists and PDF-only
 chapters.
@@ -29,21 +30,20 @@ chapters.
 
 | Method                | Supported | Notes |
 |-----------------------|-----------|-------|
-| `getHomeSections`     | ✓         | every `section.kol-home-section` plus the hero grid — see **Home sections** |
+| `getHomeSections`     | ✓         | every `section` that holds novel cards — see **Home sections** |
 | `search`              | ✓ (paginated) | `GET /?s=<q>`, then `/page/<N>/?s=<q>` — see **Search** |
 | `getNovel`            | ✓         | `/series/<slug>/` — metadata plus every volume, **without** chapters |
 | `hasLazyVolumes`      | `true`    | see **Chapter lists** |
-| `getVolumeChapters`   | ✓         | the `kol_series_volume_chapters` AJAX action, 50 rows a page |
+| `getVolumeChapters`   | ✓         | the `kol_series_volume_chapters` AJAX action, page by page |
 | `searchChapters`      | —         | no in-novel search on the site |
 | `getChapterContent`   | ✓ (HTML + PDF fallback) | see **Chapter content** below; throws rather than return an empty chapter |
 
 ## Search
 
-`GET https://kolnovel.com/?s=<query>` renders 20 matches a page as
-`article.kol-search__item`; page N is `/page/<N>/?s=<query>`. `hasMore` comes
-from WordPress's own pager — a `.next.page-numbers` link, or a numbered one
-past the current page. (Verified live 2026-10-25: `سيد` has 21 matches, 20 on
-page 1 with a pager, 1 on page 2 without one.)
+`GET https://kolnovel.com/?s=<query>` renders 20 matches a page as `article`s
+inside `.kol-search`; page N is `/page/<N>/?s=<query>`. `hasMore` is the
+pager's `a[rel="next"]`. (Verified live 2027-01-01: `ال` has 238 matches on 12
+pages.)
 
 The previous theme answered both pagination forms — and broad one-word
 queries like `رواية` — with HTTP 500, so v1.0.x ignored `page` and always
@@ -66,11 +66,9 @@ GET /wp-admin/admin-ajax.php?action=kol_series_volume_chapters
 
 Facts about it, verified against the live site on 2026-10-25:
 
-- **50 rows a page, fixed.** `per_page`, `posts_per_page` and `limit` are all
-  ignored. A 2,756-chapter volume is 56 requests; `getVolumeChapters` reads
-  page 1 for the page count and fetches the rest six at a time (a 6,703-
-  chapter, 15-volume novel loads in ~85s volume after volume, the bulk of it
-  that one 2,756-chapter volume at ~12s).
+- **The page size is the site's.** It was 50 rows in October 2026 and is 24-26
+  now; `per_page`, `posts_per_page` and `limit` are ignored. `getVolumeChapters`
+  reads page 1 for the page count and fetches the rest six at a time.
 - **The nonce is required.** Without it, or with a wrong one, the endpoint
   answers **HTTP 403** with the bare body `-1`
   (`tests/fixtures/volume-bad-nonce.json`). It is a WordPress nonce for the
@@ -79,6 +77,9 @@ Facts about it, verified against the live site on 2026-10-25:
   novel page once and retries before failing.
 - **The empty string is a real volume name.** It is the site's "no volume"
   bucket, titled `الفصول`.
+- **`__kol_all__` is not a volume.** That entry ("كل الفصول") repeats every
+  chapter of every other volume, so it is dropped unless it is the only one.
+- **Counts of one and two are words**, `فصل واحد` and `فصلان`.
 - **Volumes and rows are newest first**; both are reversed, so volume 1 /
   chapter 1 come first in reading order.
 
@@ -242,32 +243,37 @@ extension works on any host that implements the static-fetch capability.
 
 Every card on the theme — home rails and search results alike — carries one
 hook: an element marked `data-kol-series-title-source` whose text is the
-title and whose `href` is the series URL (on the homepage hero's `<h1>`, the
-URL is in `data-kol-series-title-url` instead). Cards are read through that
+title and whose `href` is the series URL (or its `data-kol-series-title-url`,
+or the `href` of the link around it). Cards are read through that
 hook rather than through each rail's own layout classes, and only hooks
 pointing at `/series/<slug>/` become cards — never the bare `/series/`
 listing or a chapter — because a host UI navigates a card click to a novel
-detail view. The cover is the first `<img>` in the card's `article`/`li`.
+detail view. The cover is the `<img>` in the card's `article`/`li`, else the one
+in the `data-kol-series-cover-link` to the same series: the weekly rail has no
+container around title and cover. Of the `srcset` sizes, a card takes the
+smallest at least 180px wide, since `src` is often a 90px thumbnail.
 
 ## Home sections
 
-| Rail (class)                 | id            | Notes |
-|------------------------------|---------------|-------|
-| `section.kol-home-hero-grid` | `hero-grid`   | the featured novel plus the "rising" list beside it, titled by that list's `<h2>` |
-| `.kol-home-rising-kings`     | `rising-kings` | "trending this week" carousel; its cover is a `<button>`, the title hook is in the details panel |
-| `.kol-home-updates`          | `updates`     | latest-updates rows; the newest chapter link (`.kol-home-chapter-links a`) is the card's subtitle |
-| `.kol-home-most-read`        | `most-read`   | rankings by total reads |
-| `.kol-home-newly-added`      | `newly-added` | |
-| `.kol-home-completed`        | `completed`   | |
+| Rail                                   | id               |
+|----------------------------------------|------------------|
+| `section.kol-rising`                   | `rising-novels`  |
+| `.kol-home-rising-kings`               | `rising-kings`   |
+| `.kol-home-updates`                    | `updates`        |
+| `#kol-home-sidebar-newly_added`        | `newly-added`    |
+| `#kol-home-sidebar-completed`          | `completed`      |
+| `.kol-top`                             | `novel-rankings` |
+
+An update row's newest chapter (`.kol-ledger__chapter-num`) is its subtitle.
 
 **Section ids are derived from the section, never from its position.**
 `SourceSection.id` is contracted to be stable and useful for caching, so each
-rail is keyed by its `kol-home-<name>` modifier class (falling back to a slug
-of its heading). A document-order `home-<idx>` reindexes every rail below one
+rail is keyed by its `kol-home-<name>` modifier class, its `data-home-section`
+or its heading's id (falling back to a slug of the heading). A document-order `home-<idx>` reindexes every rail below one
 that rendered nothing that run; `extensions/cenele` abandoned that scheme for
 the same reason. The community blocks (stats, donors, translator
-leaderboards) are `section`s without `kol-home-section` and carry no novel
-cards. A rail's "view all" link (`a.kol-home-section-link`) becomes its
+leaderboards) are `section`s that carry no novel cards. A rail's "view all"
+link (`a.kol-home-show-all-link`) becomes its
 `viewMoreUrl`, resolved with `absoluteUrl(href, baseUrl)` rather than the
 anchor's `.href` — a `DOMParser` document has no real location to resolve
 against. A card's rating (`★ 9.1`, from whichever element in it has a
@@ -277,14 +283,14 @@ against. A card's rating (`★ 9.1`, from whichever element in it has a
 
 | Field          | Selector |
 |----------------|----------|
-| Title          | `h1.kol-series-editorial__title` (**no title at all is a refusal**, see [Never a hollow chapter, and never a hollow novel](#never-a-hollow-chapter-and-never-a-hollow-novel)) |
-| Original title | `.kol-series-editorial__alt-title` — the site sometimes puts a release-schedule note here instead; it is passed through as-is |
-| Status         | `.kol-series-editorial__status` — kept as the site's own text |
-| Cover image    | `.kol-series-editorial__cover img` |
-| Meta rows      | `<dt>`/`<dd>` pairs in `.kol-series-editorial__quick-facts` (chapters, year, language, views) and `.kol-series-editorial__facts` (type), plus the translators (`.kol-series-translators__label strong`) as one row |
-| Author         | a meta row labelled `الكاتب` / `المؤلف` / `writer` / `author` — the theme prints none today, so `author` is `""` and the host localizes its own fallback |
-| Tags           | `.kol-series-editorial__genres a` |
-| Synopsis       | `.kol-series-editorial__prose` — scripts, styles and the donation widget the theme appends to every synopsis (`.shola-widget`) stripped first |
+| Title          | `h1.kol-series-dossier__title` (**no title at all is a refusal**, see [Never a hollow chapter, and never a hollow novel](#never-a-hollow-chapter-and-never-a-hollow-novel)) |
+| Original title | `.kol-series-dossier__alt-title` — the site sometimes puts a release-schedule note here instead; it is passed through as-is |
+| Status         | `.kol-series-dossier__ledger-status dd` — kept as the site's own text |
+| Cover image    | `.kol-series-dossier__cover img` |
+| Meta rows      | `<dt>`/`<dd>` pairs in `.kol-series-editorial__quick-facts` (chapters, views, library count, year), plus the translators (`.kol-series-translators__item`) as one row |
+| Author         | `.kol-series-dossier__byline a` — some pages have none; `author` is then `""` and the host localizes its own fallback |
+| Tags           | `.kol-series-dossier__genres a` |
+| Synopsis       | `.kol-series-dossier__prose` — scripts, styles and the donation widget (`.shola-widget`) stripped first |
 | Volumes        | `[data-kol-chapter-index]` → `details[data-kol-chapter-volume]`; see **Chapter lists** |
 
 ## i18n
@@ -295,7 +301,7 @@ used only when the site itself doesn't label something:
 - `volumeFallback` — a volume with no title text (`"Volume {n}"` / `"المجلد {n}"`)
 - `chapterNoTitleFallback` — a chapter whose scraped title is empty after
   sanitizing (`"{n} - No Title"` / `"{n} - بلا عنوان"`)
-- `trendingFallback` — a home rail with neither an `<h2>` nor an
+- `trendingFallback` — a home rail with neither a heading nor an
   `aria-label` (`"Trending"` / `"الرائج"`)
 
 These values match what Riwaq shipped before the extensions were split out
