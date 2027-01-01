@@ -1,0 +1,14 @@
+{
+  "id": "despair",
+  "name": "ديسبير",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "language": "ar",
+  "baseUrl": "https://despair-world.com",
+  "icon": "icon.png",
+  "description": {
+    "en": "Arabic translated web novels and light novels from Despair.",
+    "ar": "روايات ويب وروايات خفيفة مترجمة إلى العربية من ديسبير."
+  },
+  "author": "Riwaq"
+}
