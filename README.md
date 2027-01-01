@@ -413,6 +413,25 @@ const novelHtml = readFileSync(join(FIXTURES_DIR, "novel.html"), "utf8");
 `pnpm test` runs every extension's suite plus the contract package's and the scripts'
 own tests. `pnpm test:watch` re-runs on save.
 
+### Checking every extension (`pnpm health`)
+
+```bash
+pnpm health                  # every extension
+pnpm health kolnovel azora   # only these
+pnpm health --json           # machine-readable
+```
+
+Drives each extension against its live site the way a reader would: home page, a search
+for a title the home page just listed, a novel, its chapters, and one chapter's text or
+page images. It prints a table, then the error message and the endpoint for everything
+that does not work. An empty answer, a home section without covers, or an image that does
+not load is a failure too, because a site that changes its layout usually makes a parser
+find nothing rather than throw. It takes well under a minute and exits 1 if anything fails.
+
+A site behind a Cloudflare browser check is reported as *not checked*: the desktop app
+passes that check in a webview, which this command does not have. Like the probe below,
+it uses the network and is not part of `pnpm test` or CI.
+
 ### Probing a live site (contributor tooling)
 
 Fixture tests catch a parser regression; they can never catch the site itself changing
